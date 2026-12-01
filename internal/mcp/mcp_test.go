@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/simplyzee/whatchanged/internal/api"
 	"github.com/simplyzee/whatchanged/internal/change"
 	"github.com/simplyzee/whatchanged/internal/client"
+	"github.com/simplyzee/whatchanged/internal/logbuf"
 	"github.com/simplyzee/whatchanged/internal/store"
 )
 
@@ -169,5 +171,43 @@ func TestStdio(t *testing.T) {
 	}
 	if strings.Contains(lines[1], "record_change") {
 		t.Error("no token: record_change must not be listed")
+	}
+}
+
+func TestServerLogs(t *testing.T) {
+	st, _ := store.Open(store.Options{})
+	buf := logbuf.New(100)
+	log := slog.New(logbuf.NewHandler(slog.NewTextHandler(io.Discard, nil), buf))
+	log.Info("synced", "tracker", "deployments")
+	log.Warn("no permission to list resource; check the ClusterRole", "tracker", "rbac-clusterroles", "err", "403 Forbidden")
+	log.Info("listening", "addr", ":8080")
+	s := &Server{Client: client.Local((&api.Server{Store: st, Logs: buf}).Handler(), "")}
+
+	if names := toolNames(rpc(t, s, false, "tools/list", nil)); !strings.Contains(strings.Join(names, ","), "server_logs") {
+		t.Fatalf("server_logs not listed: %v", names)
+	}
+	text, isErr := callText(t, s, false, "server_logs", map[string]any{"level": "warn"})
+	if isErr || !strings.Contains(text, "1 line(s)") || !strings.Contains(text, "tracker=rbac-clusterroles") || strings.Contains(text, "synced") {
+		t.Errorf("level filter:\n%s", text)
+	}
+	text, _ = callText(t, s, false, "server_logs", map[string]any{"tracker": "deployments"})
+	if !strings.Contains(text, "synced") || strings.Contains(text, "listening") {
+		t.Errorf("tracker filter:\n%s", text)
+	}
+	text, _ = callText(t, s, false, "server_logs", map[string]any{})
+	if !strings.Contains(text, "3 line(s)") || !strings.Contains(text, "next_after=3") {
+		t.Errorf("all:\n%s", text)
+	}
+	log.Error("grafana annotation failed", "err", "connection refused")
+	text, _ = callText(t, s, false, "server_logs", map[string]any{"after": 3})
+	if !strings.Contains(text, "1 line(s)") || !strings.Contains(text, "grafana annotation failed") || !strings.Contains(text, "next_after=4") {
+		t.Errorf("follow:\n%s", text)
+	}
+	if _, isErr := callText(t, s, false, "server_logs", map[string]any{"level": "loud"}); !isErr {
+		t.Error("bad level should be a tool error")
+	}
+	off := &Server{Client: client.Local((&api.Server{Store: st}).Handler(), "")}
+	if text, isErr := callText(t, off, false, "server_logs", nil); !isErr || !strings.Contains(text, "disabled") {
+		t.Errorf("disabled buffer: %s", text)
 	}
 }

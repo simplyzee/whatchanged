@@ -47,6 +47,7 @@ Usage:
   PROG suspects [flags]    Rank the most likely culprits for a problem
   PROG show <id>           Show one change, with its diff
   PROG push [flags]        Record a change from CI, Terraform, a script…
+  PROG logs [flags]        Show the whatchanged server's own recent logs
   PROG mcp                 Run an MCP server on stdio for AI agents
   PROG server [flags]      Run the watcher + API (usually in-cluster)
   PROG trackers            List the built-in change trackers
@@ -91,6 +92,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		err = runShow(args, stdout, stderr)
 	case "push":
 		err = runPush(args, stdout, stderr)
+	case "logs":
+		err = runLogs(args, stdout, stderr)
 	case "mcp":
 		err = runMCP(args, stdout, stderr)
 	case "server", "serve":
@@ -349,6 +352,64 @@ func runPush(args []string, out, stderr io.Writer) error {
 	}
 	fmt.Fprintln(out, "recorded:", strings.Join(res.IDs, ", "))
 	return nil
+}
+
+func runLogs(args []string, out, stderr io.Writer) error {
+	fs := flag.NewFlagSet("logs", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var cf connFlags
+	cf.register(fs)
+	level := fs.String("level", "", "minimum level: debug, info, warn, error")
+	since := fs.String("since", "", "only lines newer than this: 15m, 2h or RFC 3339")
+	trk := fs.String("tracker", "", "only lines from this tracker")
+	text := fs.String("q", "", "free-text search")
+	limit := fs.Int("limit", 100, "newest N lines")
+	follow := fs.Bool("f", false, "follow: keep printing new lines")
+	output := fs.String("o", "text", "output: text or json")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	c, done, err := cf.connect(stderr)
+	if err != nil {
+		return err
+	}
+	defer done()
+	q := url.Values{"limit": {fmt.Sprint(*limit)}}
+	for k, v := range map[string]string{"level": *level, "since": *since, "tracker": *trk, "q": *text} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for {
+		res, err := c.Logs(q)
+		if err != nil {
+			return err
+		}
+		for _, e := range res.Entries {
+			if *output == "json" {
+				if err := json.NewEncoder(out).Encode(e); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintln(out, e.String())
+			}
+		}
+		if !*follow {
+			return nil
+		}
+		if n := len(res.Entries); n > 0 {
+			q.Set("after", fmt.Sprint(res.Entries[n-1].Seq))
+			q.Set("limit", "1000")
+			q.Del("since")
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 func runMCP(args []string, out, stderr io.Writer) error {

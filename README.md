@@ -108,6 +108,7 @@ kubectl whatchanged --source helm,argocd     # just releases and syncs
 kubectl whatchanged suspects -n payments     # what probably broke payments just now?
 kubectl whatchanged suspects --at 2026-11-17T14:05:00Z --window 2h   # …or at 14:05
 kubectl whatchanged show 3f9a1c2e            # one change with its diff
+kubectl whatchanged logs --level warn -f     # whatchanged's own logs (no pods/log RBAC needed)
 kubectl whatchanged -o json | jq             # scriptable
 ```
 
@@ -121,6 +122,7 @@ whatchanged is an [MCP](https://modelcontextprotocol.io) server, so Claude and o
 | `what_changed` | list changes with every filter the CLI has |
 | `get_change` | one change with its redacted diff |
 | `tracker_status` | what's being watched in this cluster |
+| `server_logs` | whatchanged's own recent log lines, filterable by level, tracker, time and text, with `after` for following. For debugging whatchanged itself |
 | `record_change` | let the agent record its own actions (restarts, flag flips, rollbacks) on the timeline. Only offered with the ingest token |
 
 **Local (stdio)**, e.g. Claude Desktop or Claude Code, through the kubectl plugin's port-forward:
@@ -208,6 +210,7 @@ It's a heuristic, not an oracle. It's built to give you the right first three th
 | `GET /api/v1/suspects` | `at`, `window`, `namespace`, `limit` |
 | `POST /api/v1/changes` | Bearer token. One change or an array of up to 100. Fields: `source` (required), `name`, `summary`, `namespace`, `kind`, `action`, `impact`, `actor`, `url`, `labels`, `time` |
 | `GET /api/v1/grafana/annotations` | `from`, `to` (ms), plus the `changes` filters |
+| `GET /api/v1/logs` | the server's recent log lines (oldest first): `level` (minimum), `since`, `tracker`, `q`, `after` (sequence number, for following), `limit` |
 | `GET /api/v1/status` | tracker states (`synced`, `not-installed`, `forbidden`), store size |
 | `GET /metrics` | Prometheus metrics: `whatchanged_changes_total{source,action}`, `whatchanged_changes_stored`, `whatchanged_trackers_synced`, … |
 | `POST /mcp` | MCP over streamable HTTP |
@@ -228,6 +231,7 @@ It's a heuristic, not an oracle. It's built to give you the right first three th
 | `--diffs` | `redacted` | `off`, `redacted` or `full` |
 | `--business-hours`, `--timezone` | `Mon-Fri 08:00-18:00`, `UTC` | changes outside are flagged `off-hours` (`off` to disable) |
 | `--freeze` | | `[name=]start/end`, e.g. `xmas=2026-12-20/2027-01-03` (repeatable). Changes inside are flagged `freeze` |
+| `--log-buffer` | `2000` | recent log lines kept in memory for `/api/v1/logs`, `whatchanged logs` and the `server_logs` MCP tool (`0` disables) |
 | `--api-server` | in-cluster | for local dev: `kubectl proxy` then `--api-server http://127.0.0.1:8001` |
 | `--no-kubernetes` | | push API only, no cluster watching |
 

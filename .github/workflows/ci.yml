@@ -133,3 +133,6 @@ jobs:
           curl -fsS localhost:8080/mcp -H 'Content-Type: application/json' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"suspects","arguments":{"namespace":"default"}}}' | tee /tmp/mcp.json
           grep -q 'score' /tmp/mcp.json
+          curl -fsS localhost:8080/mcp -H 'Content-Type: application/json' \
+            -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"server_logs","arguments":{"query":"synced"}}}' | tee /tmp/logs.json
+          grep -q 'tracker=deployments' /tmp/logs.json

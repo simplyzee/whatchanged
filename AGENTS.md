@@ -101,7 +101,7 @@ kubectl whatchanged show <id>              # one change with its diff
 
 ## 3. Connect an AI client over MCP
 
-Tools exposed: `suspects`, `what_changed`, `get_change`, `tracker_status`. A fifth, `record_change`, is offered **only** when the client has the ingest token.
+Tools exposed: `suspects`, `what_changed`, `get_change`, `tracker_status`, `server_logs`. A sixth, `record_change`, is offered **only** when the client has the ingest token.
 
 ### Option A: local stdio via the kubectl plugin (recommended)
 
@@ -159,7 +159,7 @@ printf '%s\n' \
   | kubectl whatchanged mcp
 ```
 
-You should see two JSON responses, the second listing `suspects`, `what_changed`, `get_change` and `tracker_status`. Then ask the client something like "what changed in the payments namespace in the last hour?".
+You should see two JSON responses, the second listing `suspects`, `what_changed`, `get_change`, `tracker_status` and `server_logs`. Then ask the client something like "what changed in the payments namespace in the last hour?".
 
 ### How agents should use the tools during an incident
 
@@ -169,6 +169,15 @@ You should see two JSON responses, the second listing `suspects`, `what_changed`
 4. After taking an action (restart, rollback, flag flip), call `record_change` if available, so humans see it on the timeline.
 
 Present suspects as *likely* causes with their reasons. The ranking is a heuristic, not proof.
+
+### Debugging whatchanged itself
+
+If changes seem to be missing, or a tracker isn't working, read whatchanged's own logs. No kubectl or `pods/log` permission is needed: the server keeps its recent log lines in memory.
+
+1. `tracker_status`: find trackers that are `forbidden`, `not-installed` or restarting.
+2. `server_logs` with `level: "warn"` to see only problems, or `tracker: "<name>"` for one tracker. Use `query` to search (e.g. `"forbidden"`, `"grafana"`), `since` for a time window, and pass the returned `next_after` back as `after` to fetch only newer lines.
+
+From a terminal the same is `kubectl whatchanged logs --level warn` (add `-f` to follow). These are whatchanged's logs, not the cluster's application logs.
 
 ## 4. Push changes from CI and other tools
 
@@ -199,7 +208,7 @@ Ready-made examples are in [`examples/`](examples/): a GitHub Actions step and a
 | `record_change` missing | no token: set `WHATCHANGED_TOKEN` (stdio) or the `Authorization` header (HTTP) |
 | everything flagged `off-hours` | set `risk.timezone` / `risk.businessHours`, or `risk.businessHours=off` |
 
-Logs: `kubectl -n whatchanged logs deploy/whatchanged`.
+Logs: the MCP tool `server_logs`, `kubectl whatchanged logs --level warn`, or `kubectl -n whatchanged logs deploy/whatchanged`. The first two read the server's in-memory buffer (`logBuffer`, default 2000 lines), so they need no `pods/log` permission.
 
 ---
 
@@ -224,6 +233,7 @@ Logs: `kubectl -n whatchanged logs deploy/whatchanged`.
 | `internal/risk` | manual / off-hours / freeze flags |
 | `internal/api` | HTTP API and embedded UI (`ui/index.html`) |
 | `internal/mcp` | MCP server (stdio and HTTP) |
+| `internal/logbuf` | in-memory ring buffer of the server's own logs (slog handler), served by `/api/v1/logs` |
 | `internal/cli` | commands. `connect.go` handles port-forward |
 | `internal/e2e` | end-to-end test against the fake API server |
 | `deploy/helm/whatchanged` | Helm chart |

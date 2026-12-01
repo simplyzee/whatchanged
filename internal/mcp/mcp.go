@@ -99,7 +99,8 @@ func (s *Server) dispatch(_ context.Context, req request, allowWrite bool) (any,
 			"serverInfo":      map[string]any{"name": "whatchanged", "title": "whatchanged", "version": s.Version},
 			"instructions": "whatchanged records everything that changed in a Kubernetes cluster (rollouts, config, Helm, GitOps syncs, " +
 				"RBAC, network policies, nodes…) plus changes pushed from CI and other tools. During an incident, call suspects " +
-				"with the affected namespace first, then what_changed for context and get_change for the diff of a specific change.",
+				"with the affected namespace first, then what_changed for context and get_change for the diff of a specific change. " +
+				"If whatchanged itself seems wrong (missing changes, trackers not synced), use tracker_status and server_logs.",
 		}, nil
 	case "ping":
 		return map[string]any{}, nil
@@ -179,6 +180,22 @@ func tools(allowWrite bool) []tool {
 			Title:       "Show one change",
 			Description: "Get a single change by ID (or the 8-character ID prefix shown in lists), including its redacted diff.",
 			InputSchema: obj(map[string]any{"id": str("Change ID or ID prefix.")}, "id"),
+			Annotations: readOnly,
+		},
+		{
+			Name:  "server_logs",
+			Title: "Read whatchanged's logs",
+			Description: "Read the whatchanged server's own recent log lines (oldest first) from its in-memory buffer. Use it to " +
+				"debug whatchanged itself: trackers that are forbidden or failing, watch restarts, Grafana push errors, ingest " +
+				"problems. Pair with tracker_status. These are whatchanged's logs, not the cluster's application logs.",
+			InputSchema: obj(map[string]any{
+				"level":   str("Minimum level: debug, info (default), warn or error. Use 'warn' to see only problems."),
+				"since":   str("Only lines newer than this: '15m', '2h' or RFC 3339."),
+				"tracker": str("Only lines from one tracker, e.g. 'rbac-clusterroles' (names from tracker_status)."),
+				"query":   str("Case-insensitive text search over message and fields, e.g. 'forbidden'."),
+				"after":   map[string]any{"type": "integer", "description": "Only lines after this sequence number (from a previous call's 'next_after'), to follow the log."},
+				"limit":   map[string]any{"type": "integer", "description": "Newest N lines to return (default 100)."},
+			}),
 			Annotations: readOnly,
 		},
 		{
@@ -304,6 +321,33 @@ func (s *Server) call(name string, a map[string]any, allowWrite bool) map[string
 		}
 		render.Detail(&buf, c, false)
 		return textResult(buf.String(), c, false)
+	case "server_logs":
+		q := url.Values{"limit": {"100"}}
+		for k, p := range map[string]string{"level": "level", "since": "since", "tracker": "tracker", "query": "q", "after": "after", "limit": "limit"} {
+			if v := argStr(a, k); v != "" {
+				q.Set(p, v)
+			}
+		}
+		res, err := s.Client.Logs(q)
+		if err != nil {
+			return errResult(err)
+		}
+		next := uint64(0)
+		if v := argStr(a, "after"); v != "" {
+			next, _ = strconv.ParseUint(v, 10, 64)
+		}
+		if n := len(res.Entries); n > 0 {
+			next = res.Entries[n-1].Seq
+		}
+		fmt.Fprintf(&buf, "%d line(s); buffer holds %s. next_after=%d\n\n", res.Count, levelCounts(res.Buffer), next)
+		for _, e := range res.Entries {
+			buf.WriteString(e.String())
+			buf.WriteByte('\n')
+		}
+		if res.Count == 0 {
+			buf.WriteString("(no matching log lines)\n")
+		}
+		return textResult(buf.String(), map[string]any{"count": res.Count, "buffered": res.Buffer, "next_after": next, "entries": res.Entries}, false)
 	case "tracker_status":
 		st, err := s.Client.Status()
 		if err != nil {
@@ -331,6 +375,19 @@ func (s *Server) call(name string, a map[string]any, allowWrite bool) map[string
 		return textResult(msg, res, false)
 	}
 	return errResult(fmt.Errorf("unknown tool %q", name))
+}
+
+func levelCounts(m map[string]int) string {
+	var parts []string
+	for _, l := range []string{"ERROR", "WARN", "INFO", "DEBUG"} {
+		if m[l] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", m[l], strings.ToLower(l)))
+		}
+	}
+	if len(parts) == 0 {
+		return "nothing yet"
+	}
+	return strings.Join(parts, ", ")
 }
 
 func orDash(s string) string {

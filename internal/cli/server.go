@@ -19,6 +19,7 @@ import (
 	"github.com/simplyzee/whatchanged/internal/client"
 	"github.com/simplyzee/whatchanged/internal/grafana"
 	"github.com/simplyzee/whatchanged/internal/kube"
+	"github.com/simplyzee/whatchanged/internal/logbuf"
 	"github.com/simplyzee/whatchanged/internal/mcp"
 	"github.com/simplyzee/whatchanged/internal/metrics"
 	"github.com/simplyzee/whatchanged/internal/risk"
@@ -65,6 +66,7 @@ func runServer(args []string, stderr io.Writer) error {
 	dataDir := fs.String("data-dir", "", "directory to persist changes (empty = memory only)")
 	retention := fs.String("retention", "7d", "how long to keep changes")
 	maxChanges := fs.Int("max-changes", 250_000, "cap on stored changes")
+	logBuffer := fs.Int("log-buffer", 2000, "recent log lines kept in memory for GET /api/v1/logs and the MCP server_logs tool (0 disables)")
 	enable := fs.String("enable", "", "extra trackers to enable, comma separated (see `whatchanged trackers`)")
 	disable := fs.String("disable", "", "trackers to disable, comma separated")
 	excludeNS := fs.String("exclude-namespaces", "kube-node-lease", "namespaces to ignore, comma separated")
@@ -89,12 +91,18 @@ func runServer(args []string, stderr io.Writer) error {
 		return fmt.Errorf("invalid --log-level: %w", err)
 	}
 	hopts := &slog.HandlerOptions{Level: lvl}
-	var logger *slog.Logger
+	var handler slog.Handler
 	if *logFormat == "text" {
-		logger = slog.New(slog.NewTextHandler(stderr, hopts))
+		handler = slog.NewTextHandler(stderr, hopts)
 	} else {
-		logger = slog.New(slog.NewJSONHandler(stderr, hopts))
+		handler = slog.NewJSONHandler(stderr, hopts)
 	}
+	var logs *logbuf.Buffer
+	if *logBuffer > 0 {
+		logs = logbuf.New(*logBuffer)
+		handler = logbuf.NewHandler(handler, logs)
+	}
+	logger := slog.New(handler)
 	slog.SetDefault(logger)
 
 	ret, err := timeparse.Duration(*retention)
@@ -181,7 +189,7 @@ func runServer(args []string, stderr io.Writer) error {
 		}
 	}
 
-	srv := &api.Server{Store: st, IngestToken: ingestToken, Metrics: reg, Logger: logger,
+	srv := &api.Server{Store: st, IngestToken: ingestToken, Metrics: reg, Logger: logger, Logs: logs,
 		Relations: graph, Annotate: riskCfg.Annotate}
 	runner := &tracker.Runner{Logger: logger}
 	if *noKube {

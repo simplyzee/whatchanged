@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/simplyzee/whatchanged/internal/change"
+	"github.com/simplyzee/whatchanged/internal/logbuf"
 	"github.com/simplyzee/whatchanged/internal/metrics"
 	"github.com/simplyzee/whatchanged/internal/store"
 	"github.com/simplyzee/whatchanged/internal/suspects"
@@ -45,6 +46,8 @@ type Server struct {
 	Relations suspects.Relations
 	// Annotate adds risk flags to pushed changes.
 	Annotate func(*change.Change)
+	// Logs holds the server's recent log lines (nil disables /api/v1/logs).
+	Logs *logbuf.Buffer
 }
 
 // Handler returns the HTTP handler.
@@ -62,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/suspects", s.suspects)
 	mux.HandleFunc("GET /api/v1/grafana/annotations", s.annotations)
 	mux.HandleFunc("GET /api/v1/status", s.status)
+	mux.HandleFunc("GET /api/v1/logs", s.logs)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok\n") })
 	mux.HandleFunc("GET /readyz", s.readyz)
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
@@ -366,6 +370,56 @@ func (s *Server) getChange(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, c)
 	}
+}
+
+// LogsResponse is returned by GET /api/v1/logs.
+type LogsResponse struct {
+	Count   int            `json:"count"`
+	Buffer  map[string]int `json:"buffered"` // entries currently held, per level
+	Entries []logbuf.Entry `json:"entries"`
+}
+
+func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
+	if s.Logs == nil {
+		writeJSON(w, http.StatusNotFound, apiError{"the log buffer is disabled (--log-buffer=0)"})
+		return
+	}
+	q := r.URL.Query()
+	f := logbuf.Filter{Text: q.Get("q"), Limit: 200, Attrs: map[string]string{}}
+	var err error
+	if v := q.Get("since"); v != "" {
+		if f.Since, err = timeparse.Point(v, s.Now()); err != nil {
+			badRequest(w, err)
+			return
+		}
+	}
+	if v := q.Get("level"); v != "" {
+		if err := f.MinLevel.UnmarshalText([]byte(v)); err != nil {
+			badRequest(w, fmt.Errorf("invalid level %q (want debug, info, warn or error)", v))
+			return
+		}
+	}
+	for _, k := range []string{"tracker", "path"} {
+		if v := q.Get(k); v != "" {
+			f.Attrs[k] = v
+		}
+	}
+	if v := q.Get("after"); v != "" {
+		if f.AfterSeq, err = strconv.ParseUint(v, 10, 64); err != nil {
+			badRequest(w, fmt.Errorf("invalid after %q", v))
+			return
+		}
+	}
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			badRequest(w, fmt.Errorf("invalid limit %q", v))
+			return
+		}
+		f.Limit = min(n, maxLimit)
+	}
+	res := s.Logs.Query(f)
+	writeJSON(w, http.StatusOK, LogsResponse{Count: len(res), Buffer: s.Logs.Counts(), Entries: res})
 }
 
 func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {

@@ -46,6 +46,7 @@ spec:
             - --max-changes={{ int .Values.maxChanges }}
             - --log-level={{ .Values.logLevel }}
             - --log-format={{ .Values.logFormat }}
+            - --log-buffer={{ int .Values.logBuffer }}
             - --exclude-namespaces={{ join "," .Values.trackers.excludeNamespaces }}
             - --diffs={{ .Values.diffs }}
             - {{ printf "--business-hours=%s" .Values.risk.businessHours | quote }}

@@ -73,6 +73,10 @@ persistence:
   existingClaim: ""
 
 logLevel: info
+# -- Recent log lines kept in memory and served at /api/v1/logs and the MCP
+# server_logs tool, so agents can debug whatchanged without pods/log access.
+# 0 disables.
+logBuffer: 2000
 logFormat: json
 
 # -- Extra command-line flags for `whatchanged server`.

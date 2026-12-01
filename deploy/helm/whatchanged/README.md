@@ -43,6 +43,7 @@ kubectl whatchanged suspects -n payments
 | `risk.businessHours` | `Mon-Fri 08:00-18:00` | Changes outside are flagged `off-hours` |
 | `risk.timezone` | `UTC` | e.g. `Europe/London` |
 | `risk.freezes` | `[]` | e.g. `["xmas=2026-12-20/2027-01-03"]`. Changes inside are flagged `freeze` |
+| `logBuffer` | `2000` | Recent log lines served at `/api/v1/logs` and the MCP `server_logs` tool (`0` disables) |
 | `ingest.enabled` | `true` | Push API for CI, Terraform and flags. A token Secret is generated (`<release>-ingest`) |
 | `grafana.url` | `""` | Push changes to Grafana as annotations |
 | `grafana.existingSecret` | `""` | Secret with a Grafana service-account token (key `token`) |

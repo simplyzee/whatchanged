@@ -131,6 +131,13 @@ func (c *Client) Status() (map[string]any, error) {
 	return res, err
 }
 
+// Logs returns the server's recent log lines.
+func (c *Client) Logs(q url.Values) (api.LogsResponse, error) {
+	var res api.LogsResponse
+	err := c.Do("GET", "/api/v1/logs", q, nil, &res)
+	return res, err
+}
+
 // Push records a change.
 func (c *Client) Push(ch change.Change) (api.IngestResponse, error) {
 	var res api.IngestResponse
